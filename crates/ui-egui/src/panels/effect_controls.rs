@@ -717,7 +717,7 @@ mod uniform_scale_tests {
 
     #[test]
     fn through_edit_uniform_scale_display_matches_its_width_gate() {
-        use egui::accesskit::Toggled;
+        use egui::accesskit::{Role, Toggled};
         use egui_kittest::kittest::{NodeT, Queryable as _};
         use filmcraft_project::{Interpolation, Keyframe};
         use filmcraft_render::graphic_clip::item_layer_specs_in_span;
@@ -744,16 +744,19 @@ mod uniform_scale_tests {
         s.execute("timeline.select", json!({"clips": [right.0]})).unwrap();
 
         let app = FilmcraftApp::new(s, &egui::Context::default());
-        let mut harness = ui_harness(vec2(1400.0, 1100.0), app, |ui, app| {
+        // PropertyRows only draws visible rows; a shape's Transform rows follow its Appearance rows.
+        let mut harness = ui_harness(vec2(1400.0, 2400.0), app, |ui, app| {
             let rect = ui.available_rect_before_wrap();
             show(app, ui, rect);
         });
         for (frame, uniform, toggled) in [(34, false, Toggled::False), (40, true, Toggled::True)] {
             harness.state_mut().session.set_playhead(rate.tick_of(frame));
-            let ctx = harness.ctx.clone();
-            crate::framework::before_input(&ctx, harness.state_mut());
-            ctx.request_repaint();
-            harness.step();
+            for _ in 0..3 {
+                let ctx = harness.ctx.clone();
+                crate::framework::before_input(&ctx, harness.state_mut());
+                ctx.request_repaint();
+                harness.step();
+            }
 
             let seq = harness.state().session.active_sequence().unwrap();
             let it = seq.find_item(right).unwrap().1;
@@ -768,8 +771,16 @@ mod uniform_scale_tests {
             assert_eq!(keys::uniform_scale_ignores(Some(seq), it, layer, "scale_width", mt), uniform);
             assert!(through_layer_value_time(Some(seq), it, layer, Some(0), mt).is_none());
             let value_key = format!("effectControls.{}.uniform_scale", layer.effect);
-            let shown = harness.query_by(|node| node.author_id() == Some(value_key.as_str()) && node.toggled().is_some()).expect("Uniform Scale value cell");
-            assert_eq!(shown.accesskit_node().toggled(), Some(toggled));
+            let shown = harness
+                .query_by(|node| node.author_id() == Some(value_key.as_str()) && node.role() == Role::CheckBox)
+                .unwrap_or_else(|| panic!("frame {frame}: visible Uniform Scale checkbox ({value_key})"));
+            assert_eq!(shown.accesskit_node().label(), Some("Uniform Scale"));
+            assert_eq!(shown.accesskit_node().toggled(), Some(toggled), "frame {frame}");
+            let width_key = format!("effectControls.{}.scale_width", layer.effect);
+            let width = harness
+                .query_by(|node| node.author_id() == Some(width_key.as_str()) && node.role() == Role::SpinButton)
+                .unwrap_or_else(|| panic!("frame {frame}: visible Scale Width control ({width_key})"));
+            assert_eq!(width.accesskit_node().is_disabled(), uniform, "frame {frame}");
         }
     }
 
