@@ -121,11 +121,7 @@ fn caption_import_picker_reports_skipped_cues_and_keeps_valid_captions() {
     let clean = dir.path().join("clean.srt");
     let partial = dir.path().join("partial.srt");
     std::fs::write(&clean, "1\n00:00:01,000 --> 00:00:02,000\nClean cue\n").unwrap();
-    std::fs::write(
-        &partial,
-        "1\n00:00:01,000 --> 00:00:02,000\nKept cue\n\nUnattached note\n\n2\n00:00:04,000 --> 00:00:03,000\nRejected cue\n",
-    )
-    .unwrap();
+    std::fs::write(&partial, "1\n00:00:01,000 --> 00:00:02,000\nKept cue\n\nUnattached note\n\n2\n00:00:04,000 --> 00:00:03,000\nRejected cue\n").unwrap();
 
     let mut d = Driver::new();
     let tracks = |d: &mut Driver| d.app().session.active_sequence().unwrap().caption_tracks.len();
