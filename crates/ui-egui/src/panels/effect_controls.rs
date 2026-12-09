@@ -5,7 +5,8 @@ use craft::ui::sections::DropAction;
 use egui::Rect;
 #[cfg(test)]
 use egui::vec2;
-use filmcraft_project::{ClipId, EffectInstance, ParamDef, ParamValue, TrackItem, TrackKind};
+use filmcraft_project::{ClipId, EffectInstance, ParamDef, ParamValue, Sequence, TrackItem, TrackKind};
+use filmcraft_render::graphic_clip::{graphic_time_in_span, responsive_through_span};
 use filmcraft_time::Tick;
 use serde_json::json;
 
@@ -69,6 +70,15 @@ mod timeline_time_tests {
 /// The clip's media time the panel shows its values at: the playhead's, held inside the clip.
 pub(crate) fn effect_time_now(it: &TrackItem, ph: Tick) -> Tick {
     it.effect_time_at(ph.clamp(it.start, (it.end() - Tick(1)).max(it.start)))
+}
+
+/// The shared layer clock for a through edit. Masks, clip effects and editing keep media time.
+fn through_layer_value_time(seq: Option<&Sequence>, it: &TrackItem, e: &EffectInstance, mask: Option<usize>, mt: Tick) -> Option<Tick> {
+    if mask.is_some() || !filmcraft_project::graphic::is_layer(e) {
+        return None;
+    }
+    let span = responsive_through_span(seq?, it)?;
+    Some(graphic_time_in_span(it, mt, Some(span)).0)
 }
 
 /// Edit ▸ Select All (⌘A) with Effect Controls focused selects every keyframe the panel shows
@@ -341,7 +351,9 @@ fn show_body(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: Rect, clips: &[(Cl
                                     None => e.params.get(*param),
                                 };
                                 if let (rows::RowContent::Param { .. }, Cell::Value, Some(p)) = (content, cell, p) {
-                                    let value = p.value_at(effect_time_now(item, playhead));
+                                    let mt = effect_time_now(item, playhead);
+                                    let time = through_layer_value_time(app.session.active_sequence(), item, e, *mask, mt).unwrap_or(mt);
+                                    let value = p.value_at(time);
                                     values::show(app, ui, &values::ParamTarget::Effect { clip: *clip, idx: *effect, mask: *mask }, pd, &value);
                                 } else if let rows::RowContent::Detail { speed, .. } = content {
                                     let at = ParamAt { clip: *clip, it: item, idx: *effect, e, mask: *mask, pd };
@@ -702,6 +714,64 @@ mod uniform_scale_tests {
     //! #4381: with Uniform Scale on, Scale Width does nothing (Motion and Transform scale both
     //! axes by Scale / Scale Height), so its row is greyed out and its value can't be changed.
     use super::*;
+
+    #[test]
+    fn through_edit_uniform_scale_display_matches_its_width_gate() {
+        use egui::accesskit::Toggled;
+        use egui_kittest::kittest::Queryable as _;
+        use filmcraft_project::{Interpolation, Keyframe};
+        use filmcraft_render::graphic_clip::item_layer_specs_in_span;
+
+        let _english = crate::i18n::English::hold();
+        let mut s = filmcraft_engine::Session::default();
+        s.execute("file.newSequence", json!({"fps": 25, "width": 320, "height": 180, "video": 1, "audio": 0})).unwrap();
+        let clip = s.execute("graphics.newShape", json!({"shape": "rectangle", "seconds": 4, "time": 0})).unwrap()["clip"].as_u64().unwrap();
+        let rate = s.sequence_rate();
+        let seq_id = s.state.active_sequence.unwrap();
+        let seq = std::sync::Arc::make_mut(&mut s.project).sequence_mut(seq_id).unwrap();
+        let it = seq.find_item_mut(ClipId(clip)).unwrap().1;
+        let index = filmcraft_project::graphic::layer_indices(&it.effects)[0];
+        let layer = &mut it.effects[index];
+        let mut off = Keyframe::new(Tick::ZERO, ParamValue::Bool(false));
+        off.interp = Interpolation::Hold;
+        layer.params.get_mut("uniform_scale").unwrap().keyframes = vec![off, Keyframe::new(rate.tick_of(50), ParamValue::Bool(true))];
+        layer.params.get_mut("scale_width").unwrap().value = ParamValue::Float(50.0);
+        s.execute("graphics.setResponsiveTime", json!({"clip": clip, "introFrames": 25, "outroFrames": 25})).unwrap();
+        s.execute("timeline.trim", json!({"clip": clip, "edge": "out", "mode": "regular", "deltaFrames": -25})).unwrap();
+        s.execute("timeline.razor", json!({"clip": clip, "time": rate.tick_of(30).0})).unwrap();
+        let through = s.execute("sequence.throughEdits", json!({})).unwrap();
+        let right = ClipId(through[0]["right"].as_u64().unwrap());
+        s.execute("timeline.select", json!({"clips": [right.0]})).unwrap();
+
+        let app = FilmcraftApp::new(s, &egui::Context::default());
+        let mut harness = ui_harness(vec2(1400.0, 1100.0), app, |ui, app| {
+            let rect = ui.available_rect_before_wrap();
+            show(app, ui, rect);
+        });
+        for (frame, uniform, toggled) in [(34, false, Toggled::False), (40, true, Toggled::True)] {
+            harness.state_mut().session.set_playhead(rate.tick_of(frame));
+            let ctx = harness.ctx.clone();
+            crate::framework::before_input(&ctx, harness.state_mut());
+            ctx.request_repaint();
+            harness.step();
+
+            let seq = harness.state().session.active_sequence().unwrap();
+            let it = seq.find_item(right).unwrap().1;
+            let layer = &it.effects[index];
+            let mt = effect_time_now(it, rate.tick_of(frame));
+            assert_eq!(layer.params["uniform_scale"].value_at(mt), ParamValue::Bool(false));
+            let span = responsive_through_span(seq, it);
+            assert!(span.is_some(), "the selected piece belongs to a through edit");
+            let rendered = item_layer_specs_in_span(it, mt, (320, 180), span);
+            let scale = rendered.iter().find(|(i, _)| *i == index).unwrap().1.transform.scale;
+            assert_eq!(scale.x == scale.y, uniform, "whether the renderer ignores the 50% width");
+            assert_eq!(keys::uniform_scale_ignores(Some(seq), it, layer, "scale_width", mt), uniform);
+            assert!(through_layer_value_time(Some(seq), it, layer, Some(0), mt).is_none());
+            let value_key = format!("effectControls.{}.uniform_scale", layer.effect);
+            let shown = harness.query_by(|node| node.author_id() == Some(value_key.as_str()) && node.toggled().is_some()).expect("Uniform Scale value cell");
+            assert_eq!(shown.accesskit_node().toggled(), Some(toggled));
+        }
+    }
 
     /// Scale Width keyframes selected while Uniform Scale was off (Select All) leave the selection
     /// once it's on: dragging a selected Scale keyframe doesn't move them, and Select All skips them.

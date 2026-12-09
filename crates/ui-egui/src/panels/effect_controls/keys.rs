@@ -203,8 +203,7 @@ pub(crate) fn uniform_scale_ignores(seq: Option<&Sequence>, it: &TrackItem, e: &
     }
     let uniform = e.param("uniform_scale");
     if filmcraft_project::graphic::is_layer(e) {
-        let span = seq.and_then(|seq| filmcraft_render::graphic_clip::responsive_through_span(seq, it));
-        let t = filmcraft_render::graphic_clip::graphic_time_in_span(it, mt, span).0;
+        let t = super::through_layer_value_time(seq, it, e, None, mt).unwrap_or_else(|| filmcraft_render::graphic_clip::graphic_time(it, mt).0);
         let value = match uniform {
             Some(p) => Some(p.value_at(t)),
             None => e.def().and_then(|d| d.param("uniform_scale")).map(|d| d.default.clone()),
