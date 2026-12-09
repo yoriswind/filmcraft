@@ -718,7 +718,7 @@ mod uniform_scale_tests {
     #[test]
     fn through_edit_uniform_scale_display_matches_its_width_gate() {
         use egui::accesskit::Toggled;
-        use egui_kittest::kittest::Queryable as _;
+        use egui_kittest::kittest::{NodeT, Queryable as _};
         use filmcraft_project::{Interpolation, Keyframe};
         use filmcraft_render::graphic_clip::item_layer_specs_in_span;
 
