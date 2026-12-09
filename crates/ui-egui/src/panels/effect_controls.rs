@@ -774,7 +774,7 @@ mod uniform_scale_tests {
             let shown = harness
                 .query_by(|node| node.author_id() == Some(value_key.as_str()) && node.role() == Role::CheckBox)
                 .unwrap_or_else(|| panic!("frame {frame}: visible Uniform Scale checkbox ({value_key})"));
-            assert_eq!(shown.accesskit_node().label(), Some("Uniform Scale"));
+            assert_eq!(shown.accesskit_node().label().as_deref(), Some("Uniform Scale"));
             assert_eq!(shown.accesskit_node().toggled(), Some(toggled), "frame {frame}");
             let width_key = format!("effectControls.{}.scale_width", layer.effect);
             let width = harness
