@@ -115,6 +115,56 @@ fn file_commands_run_with_the_picked_path() {
     }
 }
 
+#[test]
+fn caption_import_picker_reports_skipped_cues_and_keeps_valid_captions() {
+    let dir = fresh_dir("caption-import");
+    let clean = dir.path().join("clean.srt");
+    let partial = dir.path().join("partial.srt");
+    std::fs::write(&clean, "1\n00:00:01,000 --> 00:00:02,000\nClean cue\n").unwrap();
+    std::fs::write(
+        &partial,
+        "1\n00:00:01,000 --> 00:00:02,000\nKept cue\n\nUnattached note\n\n2\n00:00:04,000 --> 00:00:03,000\nRejected cue\n",
+    )
+    .unwrap();
+
+    let mut d = Driver::new();
+    let tracks = |d: &mut Driver| d.app().session.active_sequence().unwrap().caption_tracks.len();
+    let open = |d: &mut Driver| {
+        assert_eq!(d.ok("ui.menu.invoke", json!({"id": "captions.import"})), json!({"dialog": "open"}));
+        d.frames(2);
+        assert_eq!(d.files.requests().last().unwrap().kind, PickKind::Open);
+    };
+    let before = tracks(&mut d);
+    let status = d.app().ui.status.clone();
+
+    open(&mut d);
+    d.answer(Picked::Cancelled);
+    assert!(!d.app().pending_pick());
+    assert_eq!(tracks(&mut d), before);
+    assert_eq!(d.app().ui.status, status);
+
+    open(&mut d);
+    d.answer(Picked::Paths(vec![clean]));
+    assert_eq!(tracks(&mut d), before + 1);
+    assert_eq!(d.app().ui.status, status);
+
+    open(&mut d);
+    d.answer(Picked::Paths(vec![partial]));
+    assert_eq!(tracks(&mut d), before + 2);
+    let captions = &d.app().session.active_sequence().unwrap().caption_tracks[0].captions;
+    assert_eq!(captions.len(), 1);
+    assert_eq!(captions[0].text, "Kept cue");
+    let status_text = d.find_element("status.text").unwrap();
+    let message = status_text["label"].as_str().unwrap();
+    assert!(message.contains("ignored stray text \"Unattached note\""), "{message}");
+    assert!(message.contains("00:00:04,000 has end before start; skipped"), "{message}");
+
+    open(&mut d);
+    d.answer(Picked::Paths(vec![dir.path().join("missing.srt")]));
+    assert_eq!(tracks(&mut d), before + 2);
+    assert!(d.app().ui.status.contains("missing.srt"));
+}
+
 /// Import through the file picker; with `second_pick`, a second file command while the pick is open is refused.
 fn import(d: &mut Driver, second_pick: bool) {
     let before = d.items();
