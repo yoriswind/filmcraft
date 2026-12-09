@@ -42,7 +42,7 @@ impl Driver {
 
     /// The warnings the dialog lists, from the UI state it shows.
     fn warnings(&mut self) -> Vec<String> {
-        let v = self.ok("ui.inspect", json!({}))["ui"]["caption_import_warnings"]["warnings"].clone();
+        let v = self.ok("ui.inspect", json!({}))["ui"]["caption_import_warnings"][0]["warnings"].clone();
         serde_json::from_value(v).unwrap_or_default()
     }
 

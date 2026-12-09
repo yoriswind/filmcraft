@@ -452,10 +452,16 @@ impl Driver {
     /// Drops `path` on the window, as the OS does (egui only reports it once): the pointer hovers first (the
     /// window's drop veil waits for it), over the Program picture, which takes no files itself.
     fn drop_file(&mut self, path: &Path) {
+        self.drop_files(&[path]);
+    }
+
+    fn drop_files(&mut self, paths: &[&Path]) {
         let [x, y, w, h] = self.element("program.picture").expect("the Program picture");
         self.harness.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(x + w / 2.0, y + h / 2.0)));
         self.frames(1);
-        self.harness.input_mut().dropped_files.push(Arc::new(OsFile(path.to_path_buf())));
+        for path in paths {
+            self.harness.input_mut().dropped_files.push(Arc::new(OsFile(path.to_path_buf())));
+        }
         self.frames(2);
         self.harness.input_mut().dropped_files.clear();
         self.frames(3);
@@ -471,6 +477,72 @@ impl Driver {
             close |= sent(self);
         }
         close
+    }
+}
+
+#[test]
+fn general_import_and_drop_report_caption_warnings_for_the_source_file() {
+    let dir = fresh_dir("caption-batch");
+    let partial = dir.path().join("partial.srt");
+    let clean = dir.path().join("clean.srt");
+    let failed = dir.path().join("unsupported.bin");
+    let preset = dir.path().join("effect-preset.json");
+    // Synthetic captions: two valid cues around a stray line and a backwards cue.
+    std::fs::write(
+        &partial,
+        "1\n00:00:01,000 --> 00:00:02,000\nFirst\n\nreading note\n\n2\n00:00:04,000 --> 00:00:03,000\nBackwards\n\n3\n00:00:05,000 --> 00:00:06,000\nLast\n",
+    )
+    .unwrap();
+    std::fs::write(&clean, "1\n00:00:01,000 --> 00:00:02,000\nClean\n").unwrap();
+    std::fs::write(&failed, b"synthetic unsupported file").unwrap();
+    let mut engine = filmcraft_engine::Session::default();
+    let report = engine.execute("captions.import", json!({"path": s(&partial)})).unwrap();
+    let warnings = &report["warnings"];
+    assert_eq!(warnings.as_array().unwrap().len(), 2);
+    let names = engine.execute("presets.list", json!({})).unwrap();
+    let name = names["presets"][0]["name"].as_str().unwrap();
+    engine.execute("presets.export", json!({"path": s(&preset), "names": [name]})).unwrap();
+
+    for picker in [true, false] {
+        let mut d = Driver::new();
+        d.exec("file.newSequence", json!({"name": "Caption batch"}));
+        let tracks = |d: &mut Driver| d.exec("captions.list", json!({}))["tracks"].as_array().unwrap().clone();
+        let visible = |d: &mut Driver| d.ok("ui.elements", json!({"prefix": "captionImport.warnings.close"}));
+        if picker {
+            d.ok("ui.menu.invoke", json!({"id": "file.import"}));
+            d.frames(2);
+            d.answer(Picked::Cancelled);
+            assert!(tracks(&mut d).is_empty());
+            assert!(visible(&mut d).as_array().unwrap().is_empty());
+        }
+        let import = |d: &mut Driver, paths: &[&Path]| {
+            if picker {
+                d.ok("ui.menu.invoke", json!({"id": "file.import"}));
+                d.frames(2);
+                d.answer(Picked::Paths(paths.iter().map(|p| p.to_path_buf()).collect()));
+            } else {
+                d.drop_files(paths);
+            }
+        };
+        import(&mut d, &[&clean, &partial, &failed]);
+        let imported = tracks(&mut d);
+        assert_eq!(imported.len(), 2);
+        for (name, text) in [("clean", vec!["Clean"]), ("partial", vec!["First", "Last"])] {
+            let track = imported.iter().find(|track| track["name"] == name).unwrap();
+            let cues: Vec<_> = track["captions"].as_array().unwrap().iter().map(|cue| cue["text"].as_str().unwrap()).collect();
+            assert_eq!(cues, text, "{name}");
+        }
+        let shown = d.ok("ui.inspect", json!({}))["ui"]["caption_import_warnings"].clone();
+        assert_eq!(shown, json!([{"path": s(&partial), "warnings": warnings}]));
+        assert!(!visible(&mut d).as_array().unwrap().is_empty(), "the warnings dialog is on screen");
+        assert!(d.app().ui.status.contains("unsupported.bin"), "the batch error remains visible");
+        d.ok("ui.click", json!({"id": "captionImport.warnings.close"}));
+        d.frames(3);
+        import(&mut d, &[&clean, &preset]);
+        assert_eq!(tracks(&mut d).len(), 3);
+        assert!(visible(&mut d).as_array().unwrap().is_empty(), "a clean caption file opens no dialog");
+        assert!(d.app().ui.expanded_fx.iter().any(|name| name == "Presets"));
+        assert!(d.app().ui.status.contains("Imported 1 preset"), "preset reporting remains visible");
     }
 }
 

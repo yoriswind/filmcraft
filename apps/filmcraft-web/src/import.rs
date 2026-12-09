@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use filmcraft_engine::Services;
 use filmcraft_ui_egui::FilmcraftApp;
+use filmcraft_ui_egui::panels::caption_import;
 use serde_json::{Value, json};
 use wasm_bindgen_futures::JsFuture;
 
@@ -126,9 +127,10 @@ async fn import_files_into(files: Vec<web_sys::File>, bin: Option<u64>) -> Value
             Ok(v) => {
                 items.extend(v.get("items").and_then(Value::as_array).cloned().unwrap_or_default());
                 errors.extend(v.get("errors").and_then(Value::as_array).cloned().unwrap_or_default());
-                if crate::host::is_project(&name) {
+                let is_project = crate::host::is_project(&name);
+                documents.extend(v["documents"].as_array().into_iter().flatten().filter(|report| is_project || report["captions"].is_u64()).cloned());
+                if is_project {
                     sequences.extend(v.get("sequences").and_then(Value::as_array).cloned().unwrap_or_default());
-                    documents.extend(v.get("documents").and_then(Value::as_array).cloned().unwrap_or_default());
                 } else {
                     crate::recovery::keep_media(&path, &f);
                 }
@@ -140,6 +142,10 @@ async fn import_files_into(files: Vec<web_sys::File>, bin: Option<u64>) -> Value
     if !errors.is_empty() {
         let msg = errors.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ");
         crate::post(move |w, _| w.app.status(msg));
+    }
+    let warnings: Vec<_> = caption_import::document_warnings(&documents).collect();
+    if !warnings.is_empty() {
+        crate::post(move |w, _| w.app.ui.caption_import_warnings.extend(warnings));
     }
     let mut result = json!({"items": items, "errors": errors, "paths": paths});
     if !documents.is_empty() {

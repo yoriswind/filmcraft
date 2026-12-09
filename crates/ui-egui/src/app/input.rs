@@ -56,6 +56,7 @@ impl FilmcraftApp {
                     }
                     self.ui.status = tlf!("Imported {n} preset(s)", n = presets.len());
                 }
+                crate::panels::caption_import::report_documents(self, &v);
                 v["items"].as_array().map(|a| a.iter().filter_map(|i| i.as_u64()).map(ItemId).collect()).unwrap_or_default()
             }
             Err(e) => {
