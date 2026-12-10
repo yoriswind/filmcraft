@@ -55,12 +55,13 @@ impl Overlay {
     }
 }
 
-/// The caption face: the track's font family (Inter when empty or not installed) in the track's
-/// font style (SemiBold when empty) at `px`.
-fn caption_style(font: &str, font_style: &str, px: f32) -> TextStyle {
-    let family = if font.trim().is_empty() { filmcraft_text::fonts::DEFAULT_FAMILY } else { font.trim() };
-    let style = if font_style.trim().is_empty() { "SemiBold" } else { font_style.trim() };
-    TextStyle { family: family.into(), style: style.into(), size: px, ..Default::default() }
+/// The family and style that caption rendering asks the font resolver for.
+pub fn font_request(caption: &CaptionStyle) -> (&str, &str) {
+    let font = caption.font.trim();
+    let font_style = caption.font_style.trim();
+    let family = if font.is_empty() { filmcraft_text::fonts::DEFAULT_FAMILY } else { font };
+    let style = if font_style.is_empty() { "SemiBold" } else { font_style };
+    (family, style)
 }
 
 fn lin(c: [u8; 4]) -> [f32; 4] {
@@ -120,7 +121,8 @@ pub fn render_caption(c: &Caption, style: &CaptionStyle, w: usize, h: usize) -> 
     let scale = h as f32 / 1080.0;
     let px = (style.size.clamp(4.0, MAX_CAPTION_SIZE_1080) * scale).clamp(4.0, h as f32);
     let max_w = w as f32 * 0.9;
-    let ts = caption_style(&style.font, &style.font_style, px);
+    let (family, font_style) = font_request(style);
+    let ts = TextStyle { family: family.into(), style: font_style.into(), size: px, ..Default::default() };
     let mut lines: Vec<String> = Vec::new();
     // (speaker names are metadata; like Premiere, they are not burned in)
     for l in c.plain_lines() {

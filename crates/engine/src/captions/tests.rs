@@ -387,6 +387,72 @@ fn set_style_font_style() {
     assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style.font_style, "SemiBold");
 }
 
+#[test]
+fn setting_a_missing_caption_family_warns_and_preserves_the_requested_style() {
+    use filmcraft_text::fonts::{self, FaceData, FaceInfo, FontSource};
+
+    struct OnlyBold(String);
+    impl FontSource for OnlyBold {
+        fn faces(&self) -> Vec<FaceInfo> {
+            vec![FaceInfo {
+                family: self.0.clone(),
+                style: "Bold".into(),
+                weight: 700,
+                italic: false,
+                index: 0,
+                data: FaceData::Static(fonts::INTER_BOLD),
+                origin: "test",
+            }]
+        }
+    }
+
+    // Choose names outside the actual catalog. The test supplies the positive font and the
+    // fallback is bundled, so which faces are installed on the host cannot change the checks.
+    fonts::scan_system();
+    let families = fonts::families();
+    let unused = |kind| {
+        (0..).map(|n| format!("FilmCraft caption warning test {kind} {n}"))
+            .find(|name| !families.iter().any(|(family, _)| family.eq_ignore_ascii_case(name)))
+            .unwrap()
+    };
+    let missing = unused("missing");
+    let installed = unused("installed");
+    assert_eq!(fonts::add_source(&OnlyBold(installed.clone())), 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("clean.srt");
+    std::fs::write(&path, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+    let mut s = demo();
+    let imported = s.execute("captions.import", json!({"path": path.to_string_lossy()})).unwrap();
+    assert_eq!(imported["captions"], 1);
+    assert_eq!(imported["warnings"], json!([]));
+    let track = &imported["track"];
+    let before = s.active_sequence().unwrap().caption_tracks[0].style.clone();
+
+    let result = s.execute("captions.setStyle", json!({"track": track, "font": format!(" {missing} "), "fontStyle": " "})).unwrap();
+    assert!(result.is_null());
+    let style = &s.active_sequence().unwrap().caption_tracks[0].style;
+    assert_eq!(style.font, format!(" {missing} "));
+    assert!(style.font_style.is_empty());
+    let events = s.execute("events.list", json!({"level": "warning"})).unwrap();
+    let entries = events["entries"].as_array().unwrap();
+    let warnings: Vec<_> = entries.iter().filter(|e| e["source"] == "captions.setStyle").collect();
+    assert_eq!(warnings.len(), 1, "{events}");
+    assert_eq!(warnings[0]["level"], "warning");
+    let message = warnings[0]["message"].as_str().unwrap();
+    assert!(message.contains(&missing) && message.contains(fonts::DEFAULT_FAMILY), "{message}");
+    assert!(s.drain_events().iter().any(|event| matches!(event, crate::Event::Toast { message: text, error: false } if text == message)));
+    s.execute("edit.undo", json!({})).unwrap();
+    assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style, before);
+
+    for style in ["Bold", "Light"] {
+        let edited = s.execute("captions.setStyle", json!({"track": track, "font": installed, "fontStyle": style})).unwrap();
+        assert!(edited.is_null());
+        assert_eq!(s.active_sequence().unwrap().caption_tracks[0].style.font_style, style);
+    }
+    assert_eq!(s.execute("events.list", json!({"level": "warning"})).unwrap()["entries"], events["entries"]);
+}
+
 /// The caption track language reaches TTML, and import can set it (#4025).
 #[test]
 fn caption_track_language_survives_import_and_ttml_export() {

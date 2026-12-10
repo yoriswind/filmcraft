@@ -18,6 +18,11 @@ version 2; version 1 projects open with no caption tracks).
   as written), optional speaker, and the WebVTT cue id and cue settings, kept for round trips.
   Captions on a track never overlap.
 
+Setting an unavailable family with `captions.setStyle` keeps the requested family in the track
+and warns which family renders in its place. The command still returns `null` on success.
+Automation can read the warning from `events.list` in the same session, including in a CLI `run`
+batch.
+
 ## Files
 
 | Format | Import | Export | Notes |

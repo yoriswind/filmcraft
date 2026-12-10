@@ -614,6 +614,18 @@ pub fn commands() -> Vec<CommandSpec> {
                     }
                     Ok(())
                 })?;
+                if str_p(&p, "font").is_some()
+                    && let Some(track) = s.active_sequence().and_then(|q| q.caption_track(tid))
+                {
+                    let (family, style) = filmcraft_captions::burn::font_request(&track.style);
+                    let resolved = filmcraft_text::resolve(family, style);
+                    if resolved.missing {
+                        let fallback = filmcraft_text::fonts::face(resolved.face);
+                        let message = format!("Caption font family \"{family}\" is unavailable. Using \"{}\" instead.", fallback.info.family);
+                        s.log.push(crate::panels::Level::Warning, "captions.setStyle", message.clone());
+                        s.events.push(crate::Event::Toast { message, error: false });
+                    }
+                }
                 Ok(Value::Null)
             },
         ),
