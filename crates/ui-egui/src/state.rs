@@ -568,6 +568,9 @@ pub struct UiState {
     /// until closed ([`crate::panels::caption_import::show_warnings`]). Not restored.
     #[serde(skip_deserializing)]
     pub caption_import_warnings: Option<crate::panels::caption_import::ImportWarnings>,
+    /// Conversion notes and missing files from the last timeline import. Not restored.
+    #[serde(skip_deserializing)]
+    pub(crate) timeline_import_report: Option<crate::panels::timeline_import::ImportReport>,
     /// What the last caption export could not write as it is (`captions.export`'s `warnings`),
     /// shown until closed ([`crate::panels::caption_export::show_warnings`]). Not restored.
     #[serde(skip_deserializing)]
@@ -785,6 +788,7 @@ impl Default for UiState {
             status: String::new(),
             failed_link: None,
             caption_import_warnings: None,
+            timeline_import_report: None,
             caption_export_warnings: None,
             eyedropper: None,
             keyframe_selection: Vec::new(),

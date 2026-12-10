@@ -103,6 +103,72 @@ fn s(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// Synthetic uncompressed timeline document based on the engine's linked AV import fixture.
+fn timeline_document(media: &Path, has_rate: bool) -> String {
+    let path = s(media).replace('\\', "/").replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let rate = if has_rate { "<FrameRate>10584000000</FrameRate>" } else { "" };
+    let end = filmcraft_time::TICKS_PER_SECOND;
+    format!(
+        r#"<PremiereData>
+<Sequence ObjectUID="s"><Name>Report test</Name><TrackGroups><TrackGroup><Second ObjectRef="vg"/></TrackGroup><TrackGroup><Second ObjectRef="ag"/></TrackGroup></TrackGroups></Sequence>
+<VideoTrackGroup ObjectID="vg"><TrackGroup>{rate}<Tracks><Track ObjectURef="vt"/></Tracks></TrackGroup></VideoTrackGroup>
+<AudioTrackGroup ObjectID="ag"><TrackGroup><FrameRate>5292000</FrameRate><Tracks><Track ObjectURef="at"/></Tracks></TrackGroup></AudioTrackGroup>
+<VideoClipTrack ObjectUID="vt"><ClipTrack><Track><Index>0</Index></Track><ClipItems><TrackItems><TrackItem ObjectRef="v"/></TrackItems></ClipItems></ClipTrack></VideoClipTrack>
+<AudioClipTrack ObjectUID="at"><ClipTrack><Track><Index>0</Index></Track><ClipItems><TrackItems><TrackItem ObjectRef="a"/></TrackItems></ClipItems></ClipTrack></AudioClipTrack>
+<VideoClipTrackItem ObjectID="v"><ClipTrackItem><TrackItem><Start>0</Start><End>{end}</End></TrackItem><SubClip ObjectRef="sv"/></ClipTrackItem></VideoClipTrackItem>
+<AudioClipTrackItem ObjectID="a"><ClipTrackItem><TrackItem><Start>0</Start><End>{end}</End></TrackItem><SubClip ObjectRef="sa"/></ClipTrackItem></AudioClipTrackItem>
+<SubClip ObjectID="sv"><Name>tone.wav</Name><Clip ObjectRef="vc"/></SubClip><SubClip ObjectID="sa"><Name>tone.wav</Name><Clip ObjectRef="ac"/></SubClip>
+<VideoClip ObjectID="vc"><InPoint>0</InPoint><OutPoint>{end}</OutPoint><PlaybackSpeed>1</PlaybackSpeed></VideoClip>
+<AudioClip ObjectID="ac"><InPoint>0</InPoint><OutPoint>{end}</OutPoint><PlaybackSpeed>1</PlaybackSpeed></AudioClip>
+<Media><Title>tone.wav</Title><FilePath>{path}</FilePath></Media>
+<Link ObjectID="link"><TrackItemGroup><TrackItems><TrackItem ObjectRef="v"/><TrackItem ObjectRef="a"/></TrackItems></TrackItemGroup></Link>
+</PremiereData>"#
+    )
+}
+
+#[test]
+fn file_import_reports_timeline_conversion_notes_and_offline_media() {
+    for (case, has_rate, has_media) in [("partial", false, true), ("clean", true, true), ("offline", true, false)] {
+        let dir = fresh_dir(case);
+        let media = dir.path().join("tone.wav");
+        if has_media {
+            write_wav(&media);
+        }
+        let document = dir.path().join("edit.prproj");
+        std::fs::write(&document, timeline_document(&media, has_rate)).unwrap();
+        let path = s(&document);
+        let mut engine = filmcraft_engine::Session::default();
+        let result = engine.execute("file.import", json!({"paths": [path]})).unwrap();
+        let notes = &result["documents"][0]["report"];
+        let offline = &result["documents"][0]["offlineMedia"];
+        assert_eq!(result["errors"], json!([]), "{case}: {result}");
+        assert_eq!(notes.as_array().unwrap().is_empty(), has_rate, "{case}: {result}");
+        if !has_rate {
+            assert!(notes.as_array().unwrap().iter().any(|n| n.as_str().is_some_and(|n| n.contains("frame rate"))), "{result}");
+        }
+        assert_eq!(offline.as_array().unwrap().is_empty(), has_media, "{case}: {result}");
+
+        let mut d = Driver::new();
+        assert_eq!(d.ok("ui.menu.invoke", json!({"id": "file.import"})), json!({"dialog": "open"}));
+        d.frames(2);
+        d.answer(Picked::Paths(vec![document]));
+        assert!(d.app().session.project.sequences().any(|item| item.name == "Report test"), "{case}: the picker imported the sequence");
+        let report = d.ok("ui.inspect", json!({}))["ui"]["timeline_import_report"].clone();
+        let elements = d.ok("ui.elements", json!({"prefix": "timelineImport.report"}));
+        if has_rate && has_media {
+            assert!(report.is_null(), "a clean import stays quiet");
+            assert_eq!(elements, json!([]));
+        } else {
+            assert_eq!(report["notes"], *notes, "{case}: conversion notes");
+            assert_eq!(report["offline_media"], *offline, "{case}: missing media");
+            assert!(elements.as_array().unwrap().iter().any(|e| e["id"] == "timelineImport.report.close"), "{case}: the report is visible");
+            d.ok("ui.click", json!({"id": "timelineImport.report.close"}));
+            d.frames(3);
+            assert!(d.ok("ui.inspect", json!({}))["ui"]["timeline_import_report"].is_null());
+        }
+    }
+}
+
 #[test]
 fn file_commands_run_with_the_picked_path() {
     // each row on a fresh app: (name, the picks it makes and checks)
