@@ -582,3 +582,72 @@ mod naming_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod search_alias_tests {
+    use super::*;
+
+    #[test]
+    fn search_aliases_find_one_canonical_effect_in_english_and_french() {
+        struct RestoreLang(egui::Context, craft::i18n::Lang);
+        impl Drop for RestoreLang {
+            fn drop(&mut self) {
+                crate::i18n::set_lang(&self.0, self.1);
+            }
+        }
+
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        let host = craft::ui::runtime::windows::WindowHost::of(&ctx);
+        host.keep_access_tree();
+        let prev = crate::i18n::lang();
+        let _restore = RestoreLang(ctx.clone(), prev);
+        crate::i18n::set_lang(&ctx, crate::i18n::code_lang("en").expect("English is supported"));
+
+        let mut app = FilmcraftApp::new(filmcraft_engine::Session::default(), &ctx);
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(500.0, 800.0));
+        let show_query = |app: &mut FilmcraftApp, query: &str| {
+            app.ui.effects_search = query.to_string();
+            for _ in 0..3 {
+                ctx.run_ui(egui::RawInput::default(), |ui| show(app, ui, rect)).textures_delta.clear();
+            }
+            host.access_tree_view(egui::ViewportId::ROOT).expect("access tree recorded")
+        };
+        let assert_one = |app: &mut FilmcraftApp, query: &str, id: &str, label: &str| {
+            let matching_rows = rows(app, &ctx, query);
+            let effects: Vec<_> = matching_rows.iter().filter(|row| matches!(row.kind, RowKind::Effect(_))).collect();
+            assert_eq!(effects.len(), 1, "query `{query}` should have exactly one effect row");
+            assert_eq!(effects[0].kind, RowKind::Effect(id.into()));
+            assert_eq!(effects[0].display_label(), label);
+
+            let tree = show_query(app, query);
+            let key = format!("effects.item.{id}");
+            let nodes = tree.find_key(&key);
+            assert_eq!(nodes.len(), 1, "query `{query}` should show exactly one `{id}` row");
+            assert_eq!(tree.name_of(nodes[0]), Some(label), "aliases must not replace the display label");
+        };
+
+        for query in ["Color Mixer", "COLOR MIXER", "Channel Mix"] {
+            assert_one(&mut app, query, "channel_mix", "Channel Mix");
+        }
+        for query in ["Motion Tile", "MOTION TILE", "Clone"] {
+            assert_one(&mut app, query, "clone", "Clone");
+        }
+
+        let audio = show_query(&mut app, "Channel Mixer");
+        let audio_rows = audio.find_key("effects.item.channel_mixer");
+        assert_eq!(audio_rows.len(), 1, "the audio Channel Mixer remains separately searchable");
+        assert!(audio.find_key("effects.item.channel_mix").is_empty());
+        let audio_search_rows = rows(&mut app, &ctx, "Channel Mixer");
+        let audio_effects: Vec<_> = audio_search_rows.iter().filter(|row| matches!(row.kind, RowKind::Effect(_))).collect();
+        assert_eq!(audio_effects.len(), 1);
+        assert_eq!(audio_effects[0].kind, RowKind::Effect("channel_mixer".into()));
+        let miss = show_query(&mut app, "Motion Tiles");
+        assert!(miss.find_key("effects.item.clone").is_empty());
+
+        let fr = crate::i18n::code_lang("fr").expect("French catalog is bundled");
+        crate::i18n::set_lang(&ctx, fr);
+        assert_one(&mut app, "Mixage des canaux", "channel_mix", "Mixage des canaux");
+        assert_one(&mut app, "Cloner", "clone", "Cloner");
+    }
+}

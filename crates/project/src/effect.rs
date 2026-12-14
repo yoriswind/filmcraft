@@ -984,6 +984,8 @@ pub fn find_effect_by_name(name: &str) -> Option<&'static EffectDef> {
 pub fn search_aliases(def: &EffectDef) -> &'static [&'static str] {
     match def.id {
         "lumetri" => &["Lumetri", "Lumetri Color", "Color Grade"],
+        "channel_mix" => &["Color Mixer"],
+        "clone" => &["Motion Tile"],
         _ => &[],
     }
 }
@@ -1069,6 +1071,25 @@ mod tests {
             let loaded: EffectInstance = serde_json::from_value(saved).unwrap();
             assert_eq!(loaded, def.instance());
         }
+    }
+
+    #[test]
+    fn picker_search_aliases_preserve_effect_identity_and_interchange_names() {
+        for (id, label, alias) in [("channel_mix", "Channel Mix", "Color Mixer"), ("clone", "Clone", "Motion Tile")] {
+            let def = find_effect(id).unwrap();
+            assert_eq!(def.name, label);
+            assert_eq!(search_aliases(def), &[alias]);
+            assert_eq!(find_effect_by_name(label).unwrap().id, id);
+            assert!(find_effect_by_name(alias).is_none(), "{alias} is search-only");
+            assert_eq!(interchange_name(def), label);
+
+            let saved = serde_json::to_value(def.instance()).unwrap();
+            assert_eq!(saved["effect"], id);
+            let loaded: EffectInstance = serde_json::from_value(saved).unwrap();
+            assert_eq!(loaded.effect, id);
+        }
+
+        assert_eq!(find_effect_by_name("Channel Mixer").unwrap().id, "channel_mixer");
     }
 
     #[test]
